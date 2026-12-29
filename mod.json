@@ -1,0 +1,90 @@
+{
+	"geode": "6.2.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "ksol72.karaoke",
+	"name": "Karaoke",
+	"version": "1.3.0",
+	"developer": "KSol72",
+	"description": "Sing the lyrics while you play. Get them wrong and you die. Works with any song that has English lyrics.",
+	"links": {
+		"source": "https://github.com/KSol72/karaoke"
+	},
+	"tags": ["music", "gameplay", "offline"],
+	"resources": {
+		"sprites": ["resources/*.png"],
+		"files": ["charts/*.json"]
+	},
+	"settings": {
+		"title-singing": {
+			"type": "title",
+			"name": "Singing"
+		},
+		"difficulty": {
+			"name": "Difficulty",
+			"description": "How picky the game is.\n\n<cg>Chill</c>: 30% of each line, up to 0.9 seconds off\n<cy>Normal</c>: 50% of each line, up to 0.6 seconds off\n<cr>Strict</c>: 65% of each line, up to 0.4 seconds off",
+			"type": "string",
+			"default": "Normal",
+			"one-of": ["Chill", "Normal", "Strict"]
+		},
+		"no-fail": {
+			"name": "No Fail",
+			"description": "Failing a line only costs you points. Good for learning the lyrics.",
+			"type": "bool",
+			"default": false
+		},
+		"title-microphone": {
+			"type": "title",
+			"name": "Microphone"
+		},
+		"microphone": {
+			"name": "Microphone Name",
+			"description": "Part of the name of the microphone to use, for example <cy>Yeti</c>. Leave it empty to use the one that is set as default in Windows.\n\nWhat you sing is only listened to on your computer. It is <cg>never saved or sent anywhere</c>, and the microphone is only on during karaoke levels.",
+			"type": "string",
+			"default": ""
+		},
+		"delay": {
+			"name": "Audio Delay",
+			"description": "How long it takes for the song to reach your ears and your voice to reach the game, in <cy>milliseconds</c>. If the results say that you are always late, raise this by that amount.",
+			"type": "int",
+			"default": 80,
+			"min": -200,
+			"max": 500,
+			"control": {
+				"slider-step": 10
+			}
+		},
+		"title-scanning": {
+			"type": "title",
+			"name": "Scanning"
+		},
+		"graphics-card": {
+			"name": "Scan with Graphics Card",
+			"description": "Makes scanning songs for lyrics <cg>much faster</c>. Without a good graphics card the processor is used, no matter what this says.\n\nTurn this off if the game crashes during a scan.",
+			"type": "bool",
+			"default": true
+		},
+		"title-display": {
+			"type": "title",
+			"name": "Display"
+		},
+		"hud-scale": {
+			"name": "Lyrics Size",
+			"description": "How big the lyrics at the top of the screen are.",
+			"type": "float",
+			"default": 1.0,
+			"min": 0.5,
+			"max": 1.6,
+			"control": {
+				"slider-step": 0.05
+			}
+		},
+		"show-score": {
+			"name": "Show Score",
+			"description": "Shows your accuracy, streak and a rating for every line.",
+			"type": "bool",
+			"default": true
+		}
+	}
+}
