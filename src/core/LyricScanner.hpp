@@ -19,6 +19,19 @@ namespace karaoke {
     // `frames` is the number of samples per channel, values are -1 to 1.
     std::vector<float> toScanFormat(float const* interleaved, size_t frames, int channels, double rate);
 
+    // A word or part of one, as the engine heard it.
+    struct HeardLyric {
+        std::string text;   // with punctuation
+        std::string sound;
+        double start = 0;
+        double end = 0;
+        float certainty = 0;
+        double early = 0;   // same as in Word
+        double late = 0;
+        bool opens = false; // the first word of a phrase
+        size_t index = 0;   // set by agreeing()
+    };
+
     struct ScanResult {
         enum class Verdict {
             Lyrics,
@@ -30,6 +43,7 @@ namespace karaoke {
         Verdict verdict = Verdict::Failed;
         std::string error;
         std::vector<Line> lines;
+        std::vector<HeardLyric> heard; // everything, also what is not in the lines
         double confidence = 0;  // average certainty of the words, 0 to 1
         int dropped = 0;        // words that were thrown away, for the log
     };
@@ -63,17 +77,7 @@ namespace karaoke {
 
         ScanResult scan(std::vector<float> const& audio, Options const& options);
 
-        struct Heard {
-            std::string text;   // with punctuation
-            std::string sound;
-            double start = 0;
-            double end = 0;
-            float certainty = 0;
-            double early = 0;   // same as in Word
-            double late = 0;
-            bool opens = false; // the first word of a phrase
-            size_t index = 0;   // set by agreeing()
-        };
+        using Heard = HeardLyric;
         // One window of the song. Public for the tests.
         std::vector<Heard> listen(std::vector<float> const& audio, double from, Options const& options, bool& ok);
 
@@ -92,4 +96,5 @@ namespace karaoke {
     // agreeing() gives the words of a that are also in b at about the same time.
     std::vector<LyricScanner::Heard> agreeing(std::vector<LyricScanner::Heard> const& a, std::vector<LyricScanner::Heard> const& b);
     std::vector<std::vector<LyricScanner::Heard>> splitLines(std::vector<LyricScanner::Heard> const& words);
+    Line toLine(std::vector<LyricScanner::Heard> const& words);
 }

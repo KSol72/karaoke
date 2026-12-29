@@ -22,6 +22,8 @@ namespace karaoke {
 
     struct Line {
         std::vector<Word> words;
+        // Whether the words are right for sure. Singers get more leeway otherwise.
+        bool checked = false;
         double start() const { return words.front().start; }
         double end() const { return words.back().end; }
     };
@@ -42,10 +44,15 @@ namespace karaoke {
         double window;          // how early or late a word may be
         double passRatio;       // how much of a line has to be right
         float minConfidence;    // finished words below this do not count
+        // This many wrong words are fine if another one in the line was right.
+        // Lines this short are also fine while the rest is being sung.
+        size_t freeWords = 0;
 
         static Rules chill()  { return { 0.9, 0.30, 0.00f }; }
         static Rules normal() { return { 0.6, 0.50, 0.02f }; }
         static Rules strict() { return { 0.4, 0.65, 0.10f }; }
+        // For lyrics that may have mistakes in them.
+        Rules gentler() const { return { window + 0.3, passRatio * 0.6, 0.f, 2 }; }
     };
 
     enum class WordState { Waiting, Hit, Missed, Skipped };
@@ -55,6 +62,7 @@ namespace karaoke {
         size_t line;
         Grade grade;
         double ratio;   // how much of the line was right, 0 to 1
+        bool strike;    // failed, and there is no excuse for it
     };
 
     struct Score {
@@ -98,11 +106,14 @@ namespace karaoke {
             bool final = false;
         };
 
+        Rules const& rulesFor(size_t line) const { return m_chart.lines[line].checked ? m_rules : m_gentle; }
         double hitRatio(size_t line) const;
         LineResult decide(size_t line);
 
         Chart m_chart;
         Rules m_rules = Rules::normal();
+        Rules m_gentle = Rules::normal().gentler();
+        bool m_singing = false; // got something right in the line before
         std::vector<std::vector<Tracked>> m_words;
         std::vector<char> m_decided;
         Score m_score;

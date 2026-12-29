@@ -33,6 +33,8 @@ namespace karaoke {
         // False if singing cannot be heard right now. It would be unfair to
         // punish the player for that.
         bool working() const;
+        // Goes up by one every time the song starts again.
+        int attempt() const { return m_attempt; }
         std::string problem() const;
 
         Judge const& judge() const { return m_judge; }

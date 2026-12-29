@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <complex>
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
@@ -29,54 +28,10 @@ namespace karaoke {
         // the song by itself makes it lose whole verses after a quiet part.
         constexpr double kWindow = 28;
         constexpr double kStep = 24;
-
-        // Where the first strong sound is in a part of the song. The engine only
-        // knows where a word ends, and after a pause the start can be anywhere
-        // since the previous one. High voices and consonants are in 1.5-7 kHz.
-        double findOnset(std::vector<float> const& audio, double from, double to) {
-            constexpr size_t N = 1024, hop = 160;
-            constexpr size_t low = 1500 * N / 16000, high = 7000 * N / 16000;
-            double const middle = N / 2 / kRate;
-            auto first = (long long)((from - middle) * kRate / hop) - 3, last = (long long)((to - middle) * kRate / hop);
-            if (last - first < 8) return from;
-            std::vector<std::vector<float>> frames;
-            std::vector<std::complex<float>> x(N);
-            for (long long f = first; f < last; f++) {
-                for (size_t i = 0; i < N; i++) {
-                    long long at = f * (long long)hop + (long long)i;
-                    float value = at >= 0 && at < (long long)audio.size() ? audio[(size_t)at] : 0;
-                    x[i] = value * (0.5f - 0.5f * (float)std::cos(2 * kPi * (double)i / (N - 1)));
-                }
-                for (size_t i = 1, j = 0; i < N; i++) {
-                    size_t bit = N >> 1;
-                    for (; j & bit; bit >>= 1) j ^= bit;
-                    j ^= bit;
-                    if (i < j) std::swap(x[i], x[j]);
-                }
-                for (size_t size = 2; size <= N; size <<= 1) {
-                    auto step = std::polar(1.f, -2 * (float)kPi / (float)size);
-                    for (size_t i = 0; i < N; i += size) {
-                        std::complex<float> turn = 1;
-                        for (size_t k = 0; k < size / 2; k++, turn *= step) {
-                            auto a = x[i + k], b = x[i + k + size / 2] * turn;
-                            x[i + k] = a + b;
-                            x[i + k + size / 2] = a - b;
-                        }
-                    }
-                }
-                auto& row = frames.emplace_back(high - low);
-                for (size_t k = low; k < high; k++) row[k - low] = std::log1p(20 * std::abs(x[k]));
-            }
-            std::vector<float> rise(frames.size());
-            for (size_t f = 3; f < frames.size(); f++) {
-                for (size_t k = 0; k < high - low; k++) rise[f] += std::max(0.f, frames[f][k] - frames[f - 3][k]);
-            }
-            float const most = *std::max_element(rise.begin(), rise.end());
-            for (size_t f = 3; f < rise.size(); f++) {
-                if (rise[f] >= 0.6f * most) return std::max(from, (double)((first + (long long)f) * (long long)hop) / kRate + middle);
-            }
-            return from;
-        }
+        // How long before its end a word starts when there was a pause before it.
+        // Measured with 67 lines of songs that have the times online. Looking for
+        // the first sound instead finds the drums.
+        constexpr double kAfterPause = 0.4;
 
         // The number whisper knows a graphics card by, or -1 if there is no good
         // one. Laptops often have two, and the first is usually the slow one.
@@ -323,10 +278,10 @@ namespace karaoke {
         for (size_t i = 0; i < out.size(); i++) {
             auto [before, firstEnd] = gaps[i];
             if (firstEnd - before <= std::max(0.55, 1.6 * usual)) continue;
-            double from = std::max(before - 0.05, firstEnd - 2.0), to = firstEnd - 0.18;
-            out[i].start = findOnset(audio, from, to);
-            out[i].early = std::max(0.0, out[i].start - from);
-            out[i].late = std::max(0.0, to - out[i].start);
+            out[i].start = firstEnd - kAfterPause;
+            // The word can also be a long one.
+            out[i].early = std::min(0.9, out[i].start - before);
+            out[i].late = 0.2;
         }
         for (auto& word : out) word.sound = soundKey(normalizeWord(word.text));
         std::erase_if(out, [](Heard const& w) { return w.sound.empty(); });
@@ -443,27 +398,27 @@ namespace karaoke {
         return lines;
     }
 
-    namespace {
-        Line toLine(std::vector<Heard> const& words) {
-            Line line;
-            for (size_t i = 0; i < words.size(); i++) {
-                Word word;
-                word.text = words[i].text;
-                while (!word.text.empty() && strchr("\"-", word.text.front())) word.text.erase(word.text.begin());
-                word.start = words[i].start;
-                word.end = std::clamp(words[i].end, word.start + 0.1, word.start + 2.5);
-                if (i + 1 < words.size()) word.end = std::max(word.start, std::min(word.end, words[i + 1].start));
-                word.start = std::round(word.start * 100) / 100;
-                word.early = std::round(words[i].early * 100) / 100;
-                word.late = std::round(words[i].late * 100) / 100;
-                word.end = std::round(word.end * 100) / 100;
-                line.words.push_back(std::move(word));
-            }
-            auto& last = line.words.back().text;
-            while (!last.empty() && strchr(",.\"", last.back())) last.pop_back();
-            return line;
+    Line toLine(std::vector<Heard> const& words) {
+        Line line;
+        for (size_t i = 0; i < words.size(); i++) {
+            Word word;
+            word.text = words[i].text;
+            while (!word.text.empty() && strchr("\"-", word.text.front())) word.text.erase(word.text.begin());
+            word.start = words[i].start;
+            word.end = std::clamp(words[i].end, word.start + 0.1, word.start + 2.5);
+            if (i + 1 < words.size()) word.end = std::max(word.start, std::min(word.end, words[i + 1].start));
+            word.start = std::round(word.start * 100) / 100;
+            word.early = std::round(words[i].early * 100) / 100;
+            word.late = std::round(words[i].late * 100) / 100;
+            word.end = std::round(word.end * 100) / 100;
+            line.words.push_back(std::move(word));
         }
+        auto& last = line.words.back().text;
+        while (!last.empty() && strchr(",.\"", last.back())) last.pop_back();
+        return line;
+    }
 
+    namespace {
         struct Candidate {
             std::vector<Heard> words;
             double certainty = 0;
@@ -546,6 +501,7 @@ namespace karaoke {
                 same[i] = sameAgain[k] = 1;
             }
         }
+        result.heard = words;
         auto lines = judgeLines(words, again);
         std::vector<Candidate> kept;
         int good = 0;

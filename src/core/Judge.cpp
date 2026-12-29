@@ -43,7 +43,7 @@ namespace karaoke {
         return out;
     }
 
-    Judge::Judge(Chart chart, Rules rules) : m_chart(std::move(chart)), m_rules(rules) {
+    Judge::Judge(Chart chart, Rules rules) : m_chart(std::move(chart)), m_rules(rules), m_gentle(rules.gentler()) {
         reset(0);
     }
 
@@ -53,6 +53,7 @@ namespace karaoke {
         m_score = {};
         m_pointsEarned = m_pointsPossible = m_errorSum = 0;
         m_errorCount = 0;
+        m_singing = false;
         for (size_t l = 0; l < m_chart.lines.size(); l++) {
             auto& line = m_chart.lines[l];
             m_words.emplace_back(line.words.size());
@@ -78,19 +79,20 @@ namespace karaoke {
             }
         }
         for (auto& heard : phrase) {
-            if (heard.final && heard.confidence < m_rules.minConfidence) continue;
             auto sound = soundKey(heard.text);
             Tracked* best = nullptr;
-            double bestError = m_rules.window;
+            double bestError = 1e9;
             for (size_t l = 0; l < m_words.size(); l++) {
                 if (m_decided[l]) continue;
                 auto& line = m_chart.lines[l];
-                if (line.start() - line.words.front().early - m_rules.window > heard.start) continue;
+                auto& rules = rulesFor(l);
+                if (heard.final && heard.confidence < rules.minConfidence) continue;
+                if (line.start() - line.words.front().early - rules.window > heard.start) continue;
                 for (size_t w = 0; w < line.words.size(); w++) {
                     if (m_words[l][w].state != WordState::Waiting || line.words[w].sound != sound) continue;
                     double error = heard.start - line.words[w].start;
                     error = error < 0 ? std::min(0.0, error + line.words[w].early) : std::max(0.0, error - line.words[w].late);
-                    if (std::abs(error) <= std::abs(bestError)) {
+                    if (std::abs(error) <= rules.window && std::abs(error) <= std::abs(bestError)) {
                         best = &m_words[l][w];
                         bestError = error;
                     }
@@ -114,11 +116,13 @@ namespace karaoke {
         m_decided[l] = true;
         double ratio = hitRatio(l);
         double earned = 0, possible = 0;
+        size_t right = 0;
         for (size_t w = 0; w < m_words[l].size(); w++) {
             auto& tracked = m_words[l][w];
             double weight = weightOf(m_chart.lines[l].words[w]);
             possible += weight;
             if (tracked.state == WordState::Hit) {
+                right++;
                 earned += weight * pointsFor(tracked.error);
                 auto& word = m_chart.lines[l].words[w];
                 if (word.early + word.late == 0) {
@@ -133,7 +137,11 @@ namespace karaoke {
         m_score.accuracy = m_pointsPossible > 0 ? 100.0 * m_pointsEarned / m_pointsPossible : 0;
         m_score.averageError = m_errorCount ? m_errorSum / m_errorCount : 0;
 
-        bool passed = ratio + 1e-9 >= m_rules.passRatio;
+        auto& rules = rulesFor(l);
+        size_t const words = m_words[l].size();
+        bool passed = ratio + 1e-9 >= rules.passRatio || (right > 0 && words - right <= rules.freeWords);
+        bool strike = !passed && !(m_singing && words <= rules.freeWords);
+        m_singing = right > 0;
         if (passed) {
             m_score.passed++;
             m_score.bestStreak = std::max(m_score.bestStreak, ++m_score.streak);
@@ -144,7 +152,7 @@ namespace karaoke {
         }
         double quality = possible > 0 ? earned / possible : 1.0;
         Grade grade = !passed ? Grade::Failed : quality >= 0.9 ? Grade::Perfect : quality >= 0.7 ? Grade::Great : Grade::Okay;
-        return { l, grade, ratio };
+        return { l, grade, ratio, strike };
     }
 
     std::vector<LineResult> Judge::update(double songTime) {
@@ -153,7 +161,7 @@ namespace karaoke {
             if (m_decided[l]) continue;
             auto& line = m_chart.lines[l];
             if (line.start() > songTime) break;
-            bool timeUp = songTime >= line.end() + m_rules.window + kRecognizerDelay;
+            bool timeUp = songTime >= line.end() + rulesFor(l).window + kRecognizerDelay;
             // Everything was right, no need to wait.
             bool complete = songTime >= line.end() && hitRatio(l) >= 1.0 - 1e-9;
             if (timeUp || complete) out.push_back(decide(l));
