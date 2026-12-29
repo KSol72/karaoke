@@ -24,7 +24,10 @@ class $modify(KaraokePlayLayer, PlayLayer) {
         std::unique_ptr<Session> session;
         LyricHud* hud = nullptr;    // owned by the UI layer
         int levelID = 0;
-        bool noFail = false;
+        bool neverDie = false;
+        int allowed = 1;    // wrong lines until the player dies
+        int strikes = 0;    // of this attempt
+        int attempt = 0;
 
         ~Fields() { closeSession(session); }
     };
@@ -39,7 +42,8 @@ class $modify(KaraokePlayLayer, PlayLayer) {
         auto mod = Mod::get();
         auto fields = m_fields.self();
         fields->levelID = chart->levelID;
-        fields->noFail = mod->getSettingValue<bool>("no-fail");
+        fields->neverDie = mod->getSettingValue<bool>("no-fail");
+        fields->allowed = std::max(1, (int)mod->getSettingValue<int64_t>("strikes"));
 
         Session::Config config;
         auto difficulty = mod->getSettingValue<std::string>("difficulty");
@@ -68,12 +72,19 @@ class $modify(KaraokePlayLayer, PlayLayer) {
         bool playing = m_started && !otherMusic && !m_hasCompletedLevel && !m_levelEndAnimationStarted &&
             m_player1 && !m_player1->m_isDead && audio->isMusicPlaying(0);
         if (playing) {
-            for (auto& result : fields->session->frame(audio->getMusicTimeMS(0) / 1000.0)) {
+            auto results = fields->session->frame(audio->getMusicTimeMS(0) / 1000.0);
+            int const allowed = fields->neverDie ? 1 : fields->allowed; // 1 hides them
+            if (fields->attempt != fields->session->attempt()) {
+                fields->attempt = fields->session->attempt();
+                fields->strikes = 0;
+                fields->hud->setStrikes(0, allowed);
+            }
+            for (auto& result : results) {
                 fields->hud->rate(result);
-                if (result.grade == Grade::Failed && !fields->noFail && fields->session->working() && !m_player1->m_isDead) {
-                    log::debug("Line {} failed with {:.0f}%", result.line + 1, result.ratio * 100);
-                    this->destroyPlayer(m_player1, nullptr);
-                }
+                if (!result.strike || fields->neverDie || !fields->session->working() || m_player1->m_isDead) continue;
+                fields->hud->setStrikes(++fields->strikes, allowed);
+                log::debug("Line {} failed with {:.0f}%, strike {} of {}", result.line + 1, result.ratio * 100, fields->strikes, allowed);
+                if (fields->strikes >= allowed) this->destroyPlayer(m_player1, nullptr);
             }
         }
         fields->hud->tick(*fields->session, playing, dt);
@@ -146,7 +157,7 @@ class $modify(KaraokeLevelInfoLayer, LevelInfoLayer) {
     void askForScan() {
         if (scan::modelReady()) return this->startScan();
         createQuickPopup("Karaoke",
-            fmt::format("Scanning a song for lyrics needs a <cy>speech model</c>. It is downloaded once from Hugging Face and takes <cy>{} MB</c>.\n\nAfter that everything happens <cg>on your computer</c>.", scan::modelMegabytes()),
+            fmt::format("Scanning a song for lyrics needs a <cy>speech model</c>. It is downloaded once from Hugging Face and takes <cy>{} MB</c>.\n\nAfter that songs are scanned <cg>on your computer</c>. Only their names are looked up online.", scan::modelMegabytes()),
             "Not now", "Download", 340.f,
             [self = Ref(this)](FLAlertLayer*, bool yes) { if (yes) self->startScan(); });
     }

@@ -2,6 +2,8 @@
 
 #include "Charts.hpp"
 #include "Download.hpp"
+#include "Online.hpp"
+#include "core/LyricMatch.hpp"
 #include "core/LyricScanner.hpp"
 
 #include <Geode/Geode.hpp>
@@ -13,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <thread>
 
 using namespace geode::prelude;
@@ -50,10 +53,17 @@ namespace karaoke::scan {
             int songID = 0;
             int levelKey = 0;
             std::string title;
+            std::string artist;
             std::string songPath;
             std::string message;
             double listeningSince = 0;
             int failures = 0;
+            // The search and the scan run at the same time. Whichever is done
+            // first waits in here for the other one.
+            bool searching = false;
+            online::Answer answer;
+            std::optional<ScanResult> heard;
+            double length = 0;  // of the song, in seconds
         };
 
         // Never destroyed, because the thread can still run when the game closes.
@@ -147,22 +157,19 @@ namespace karaoke::scan {
             return toScanFormat(mono.data(), mono.size(), 1, rate);
         }
 
-        void finish(std::shared_ptr<Shared> const& shared, ScanResult result) {
+        void finish(ScanResult result, bool online) {
             auto& j = job();
-            // Cancelled, or cancelled and already doing the next one.
-            if (shared != j.shared || shared->cancel) return;
             using Verdict = ScanResult::Verdict;
-            if (result.verdict == Verdict::Failed || result.verdict == Verdict::Cancelled) return fail(result.error.empty() ? "The song could not be scanned" : result.error);
-
             log::info("Scanned song {}: {} lines, {:.0f}% certain, {} words dropped", j.songID, result.lines.size(), result.confidence * 100, result.dropped);
-            if (!saveScan(j.songID, j.title, result)) return fail("The lyrics could not be saved");
+            if (!saveScan(j.songID, j.title, result, online)) return fail("The lyrics could not be saved");
             switch (result.verdict) {
                 case Verdict::Lyrics: {
                     size_t words = 0;
                     for (auto& line : result.lines) words += line.words.size();
                     setEnabledFor(j.levelKey, true);
                     rememberLevel(j.levelKey);
-                    end(Stage::Done, fmt::format("Found {} lines with {} words.\nKaraoke is on!", result.lines.size(), words));
+                    end(Stage::Done, fmt::format("Karaoke is on! Found {} lines with {} words.\n{}", result.lines.size(), words,
+                        online ? "The lyrics were checked with LRCLIB." : "They could not be checked online, so there may be\nmistakes, and you get more leeway when singing."));
                     Notification::create(fmt::format("Lyrics ready for {}", j.title), NotificationIcon::Success)->show();
                     break;
                 }
@@ -177,7 +184,61 @@ namespace karaoke::scan {
             }
         }
 
+        // Once both the scan and the search are done.
+        void combine() {
+            auto& j = job();
+            if (!j.heard || j.searching) return;
+            auto result = std::move(*j.heard);
+            j.heard.reset();
+            using Verdict = ScanResult::Verdict;
+            if (j.answer.lyrics.empty() || result.verdict == Verdict::NotEnglish) return finish(std::move(result), false);
+            std::thread([shared = j.shared, result = std::move(result), lyrics = std::move(j.answer.lyrics), length = j.length]() mutable {
+                auto match = matchOnline(result, length, lyrics);
+                auto by = match.found ? fmt::format("{} - {}", lyrics[match.which].artist, lyrics[match.which].title) : std::string("none");
+                log::info("Lyrics online: {} candidates, best has {:.0f}% of the words, using {}, {} words corrected, {} lines added", lyrics.size(), match.share * 100, by, match.corrected, match.added);
+                // Real lyrics can also save a scan that was not sure enough.
+                bool const use = match.found && match.lines.size() >= 3;
+                if (use) {
+                    result.lines = std::move(match.lines);
+                    result.verdict = Verdict::Lyrics;
+                }
+                queueInMainThread([shared, result = std::move(result), use]() mutable {
+                    if (shared == job().shared && !shared->cancel) finish(std::move(result), use);
+                });
+            }).detach();
+        }
+
+        void scanned(std::shared_ptr<Shared> const& shared, ScanResult result, double length) {
+            auto& j = job();
+            // Cancelled, or cancelled and already doing the next one.
+            if (shared != j.shared || shared->cancel) return;
+            using Verdict = ScanResult::Verdict;
+            if (result.verdict == Verdict::Failed || result.verdict == Verdict::Cancelled) return fail(result.error.empty() ? "The song could not be scanned" : result.error);
+            j.heard = std::move(result);
+            j.length = length;
+            shared->progress = 1;
+            shared->stage = Stage::Searching;
+            combine();
+        }
+
+        void search() {
+            auto& j = job();
+            j.answer = {};
+            j.heard.reset();
+            j.searching = Mod::get()->getSettingValue<bool>("online-lyrics");
+            if (!j.searching) return;
+            online::search(j.title, j.artist, [shared = j.shared](online::Answer answer) {
+                auto& j = job();
+                if (shared != j.shared || shared->cancel) return;
+                if (!answer.reached) log::warn("The lyrics database could not be reached");
+                j.answer = std::move(answer);
+                j.searching = false;
+                combine();
+            });
+        }
+
         void listen() {
+            search();
             auto& j = job();
             j.shared->progress = 0;
             j.shared->stage = Stage::Preparing;
@@ -204,7 +265,7 @@ namespace karaoke::scan {
                     if (card) setCardCrashes(0);
                     log::info("Scan took {:.1f}s on {}", now() - since, scanner.card().empty() ? "the processor" : scanner.card());
                 }
-                queueInMainThread([shared, result = std::move(result)]() mutable { finish(shared, std::move(result)); });
+                queueInMainThread([shared, result = std::move(result), length = (double)audio.size() / 16000]() mutable { scanned(shared, std::move(result), length); });
             }).detach();
         }
 
@@ -317,6 +378,7 @@ namespace karaoke::scan {
         j.failures = 0;
         auto info = manager->getSongInfoObject(j.songID);
         j.title = info ? std::string(info->m_songName) : fmt::format("song {}", j.songID);
+        j.artist = info ? std::string(info->m_artistName) : "";
 
         if (modelReady()) return listen();
         if (auto made = file::createDirectoryAll(Mod::get()->getSaveDir().join("model")); !made) return fail("The speech model could not be saved");
@@ -326,6 +388,7 @@ namespace karaoke::scan {
     void cancel() {
         auto& j = job();
         download::cancel();
+        online::cancel();
         j.shared->cancel = true;
     }
 

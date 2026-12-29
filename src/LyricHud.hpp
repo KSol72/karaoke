@@ -15,6 +15,8 @@ namespace karaoke {
         void tick(Session const& session, bool playing, float dt);
         // Shown for each line that was just decided.
         void rate(LineResult const& result);
+        // Only shown when more than one is allowed.
+        void setStrikes(int used, int allowed);
         void showResults(Score const& score, bool newBest);
 
     protected:
@@ -37,6 +39,7 @@ namespace karaoke {
         cocos2d::CCLabelBMFont* m_score = nullptr;
         cocos2d::CCLabelBMFont* m_countdown = nullptr;
         cocos2d::CCLabelBMFont* m_warning = nullptr;
+        cocos2d::CCLabelBMFont* m_strikes = nullptr;
         cocos2d::CCLayerColor* m_meter = nullptr;
         float m_panelOpacity = 0;
     };

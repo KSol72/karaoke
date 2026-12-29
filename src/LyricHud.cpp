@@ -85,6 +85,11 @@ namespace karaoke {
         m_score->setVisible(showScore);
         this->addChild(m_score, 2);
 
+        m_strikes = CCLabelBMFont::create("", "goldFont.fnt");
+        m_strikes->setPosition({ 0, -kHeight / 2 - 8 });
+        m_strikes->setScale(0.35f);
+        this->addChild(m_strikes, 2);
+
         // Shows that the microphone hears something.
         m_meter = CCLayerColor::create({ 120, 255, 120, 200 }, 3, 1);
         m_meter->setPosition({ -kWidth / 2 + 6, -kHeight / 2 + 7 });
@@ -166,6 +171,7 @@ namespace karaoke {
 
         bool working = session.working();
         m_warning->setVisible(playing && !working);
+        m_strikes->setVisible(working); // they are in the same place
         if (!working) {
             auto problem = session.problem();
             m_warning->setString(fmt::format("{}. You can't fail until this is fixed.", problem.empty() ? "The microphone is starting" : problem).c_str());
@@ -200,10 +206,19 @@ namespace karaoke {
         ));
     }
 
+    void LyricHud::setStrikes(int used, int allowed) {
+        m_strikes->setString(allowed > 1 ? fmt::format("Strikes: {}/{}", used, allowed).c_str() : "");
+        m_strikes->stopAllActions();
+        m_strikes->setScale(0.35f);
+        m_strikes->setColor(used > 0 && used + 1 >= allowed ? kMissed : ccWHITE);
+        if (used > 0) m_strikes->runAction(CCSequence::create(CCScaleTo::create(0.08f, 0.5f), CCScaleTo::create(0.25f, 0.35f), nullptr));
+    }
+
     void LyricHud::showResults(Score const& score, bool newBest) {
         for (auto& line : m_lines) line.node->setVisible(false);
         m_countdown->setVisible(false);
         m_warning->setVisible(false);
+        m_strikes->setVisible(false);
         m_score->setVisible(false);
         m_meter->setVisible(false);
         m_panel->setOpacity(150);

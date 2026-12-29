@@ -4,12 +4,13 @@
 
 #include <string>
 
-// Makes lyrics for the song of a level, on the player's own computer.
+// Makes lyrics for the song of a level, on the player's own computer. If there
+// are lyrics online, they are used to correct what was heard.
 // The speech model it needs is downloaded once, before the first scan.
 // One song at a time. Everything in here is for the main thread.
 
 namespace karaoke::scan {
-    enum class Stage { Idle, Downloading, Checking, Preparing, Listening, Done, Failed };
+    enum class Stage { Idle, Downloading, Checking, Preparing, Listening, Searching, Done, Failed };
 
     struct Status {
         Stage stage = Stage::Idle;

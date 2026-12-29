@@ -32,7 +32,8 @@ namespace karaoke {
     // What a scan found out about the song of this level.
     enum class SongState { Unknown, Lyrics, NoLyrics, NotEnglish };
     SongState songState(GJGameLevel* level);
-    bool saveScan(int songID, std::string const& title, ScanResult const& result);
+    // `online` is whether the lyrics are from the internet.
+    bool saveScan(int songID, std::string const& title, ScanResult const& result, bool online);
 
     // What settings and scores of a level are saved under. This is the ID, or
     // minus the song ID for levels that do not have one.

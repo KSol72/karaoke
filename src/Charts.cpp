@@ -3,6 +3,7 @@
 #include <Geode/Geode.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <set>
 
 using namespace geode::prelude;
@@ -24,16 +25,26 @@ namespace karaoke {
         }
 
         // Raise this when the scanner gets much better, to scan songs again.
-        constexpr int kScanVersion = 1;
+        constexpr int kScanVersion = 3;
 
         asp::fs::Path songFile(int songID) {
             return Mod::get()->getSaveDir().join("songs").join(fmt::format("{}.json", songID));
+        }
+
+        // Some mods replace songs. The lyrics are only for the file they are from.
+        int64_t songSize(int songID) {
+            std::string path = MusicDownloadManager::sharedState()->pathForSong(songID);
+            std::error_code error;
+            auto size = std::filesystem::file_size(std::filesystem::path(reinterpret_cast<char8_t const*>(path.c_str())), error);
+            return error ? 0 : (int64_t)size;
         }
 
         std::optional<matjson::Value> readScan(int songID) {
             if (songID <= 0 || !songFile(songID).exists()) return std::nullopt;
             auto json = file::readJson(songFile(songID));
             if (!json || json.unwrap()["scan"].asInt().unwrapOr(0) != kScanVersion) return std::nullopt;
+            auto size = songSize(songID);
+            if (size && json.unwrap()["bytes"].asInt().unwrapOr(0) != size) return std::nullopt;
             return std::move(json).unwrap();
         }
 
@@ -92,8 +103,10 @@ namespace karaoke {
         chart.songID = json["song"].asInt().unwrapOr(0);
         chart.title = json["title"].asString().unwrapOr("");
         double offset = json["offset"].asDouble().unwrapOr(0.0);
+        auto const checked = json["checked"]; // only in scanned songs
         for (auto& line : json["lines"]) {
             auto& out = chart.lines.emplace_back();
+            out.checked = checked[chart.lines.size() - 1].asBool().unwrapOr(false);
             for (auto& word : line) {
                 Word w;
                 w.text = word[0].asString().unwrapOr("");
@@ -156,8 +169,8 @@ namespace karaoke {
         return result == "lyrics" ? SongState::Lyrics : result == "not-english" ? SongState::NotEnglish : SongState::NoLyrics;
     }
 
-    bool saveScan(int songID, std::string const& title, ScanResult const& result) {
-        auto lines = matjson::Value::array();
+    bool saveScan(int songID, std::string const& title, ScanResult const& result, bool online) {
+        auto lines = matjson::Value::array(), checked = matjson::Value::array();
         for (auto& line : result.lines) {
             auto words = matjson::Value::array();
             for (auto& word : line.words) {
@@ -172,14 +185,18 @@ namespace karaoke {
                 words.push(std::move(entry));
             }
             lines.push(std::move(words));
+            checked.push(line.checked);
         }
         using Verdict = ScanResult::Verdict;
         auto json = matjson::makeObject({
             { "scan", kScanVersion },
             { "song", songID },
+            { "bytes", songSize(songID) },
             { "title", title },
             { "result", result.verdict == Verdict::Lyrics ? "lyrics" : result.verdict == Verdict::NotEnglish ? "not-english" : "none" },
+            { "online", online },
             { "lines", std::move(lines) },
+            { "checked", std::move(checked) },
         });
         if (auto made = file::createDirectoryAll(Mod::get()->getSaveDir().join("songs")); !made) return false;
         return file::writeString(songFile(songID), json.dump(matjson::NO_INDENTATION)).isOk();

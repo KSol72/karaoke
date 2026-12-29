@@ -76,6 +76,7 @@ namespace karaoke {
                 if (status.secondsLeft > 50) stage += fmt::format(" (about {} min left)", (int)(status.secondsLeft / 60 + 0.99));
                 else if (status.secondsLeft > 0) stage += " (less than a minute)";
                 break;
+            case Stage::Searching: stage = "Checking the lyrics online"; break;
             case Stage::Done: stage = "Done"; note = status.message; break;
             case Stage::Failed: stage = "That did not work"; note = status.message; break;
         }
