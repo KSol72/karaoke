@@ -2,7 +2,7 @@
 
 # Karaoke
 
-A [Geode](https://geode-sdk.org) mod for Geometry Dash. Sing the lyrics while you play. They show up at the top of the screen, and if you get a line wrong, **you die**.
+A [Geode](https://geode-sdk.org) mod for Geometry Dash. Sing the lyrics while you play. They show up at the top of the screen, and if you get too many lines wrong, **you die**.
 
 ## Making karaoke for a level
 
@@ -17,7 +17,13 @@ Press the **microphone** on the page of a level:
 
 The first time, the mod asks to download a speech model (547 MB). Scanning takes a few seconds with a good graphics card, and about as long as the song without one. A song only has to be scanned once, and then works for every level that uses it.
 
-Scanned lyrics are not perfect. Turn on No Fail in the settings to try a song first.
+The mod also looks for the song on [LRCLIB](https://lrclib.net), a free lyrics database, and compares those lyrics with what it heard. If they fit, they are used to correct mistakes.
+
+If the lyrics are not online, there can be mistakes in them. Then the game is less strict: missing a couple of words is fine as long as you sing along.
+
+## Dying
+
+You have **3 strikes** in every attempt. The third wrong line kills you. In the settings you can change how many you get, or turn on Never Die to try a song first.
 
 ## Singing
 
@@ -26,16 +32,19 @@ Scanned lyrics are not perfect. Turn on No Fail in the settings to try a song fi
 
 ## Privacy
 
-Scanning and listening both happen on your own computer. What you sing is never saved or sent anywhere, and the microphone is only on during karaoke levels.
+- **Your voice** is only listened to on your own computer. It is never saved or sent anywhere, and the microphone is only on during karaoke levels.
+- **Songs** are scanned on your own computer too. To look up the lyrics, the name and artist of the song are sent to LRCLIB. You can turn this off with Look Up Lyrics Online in the settings.
 
 ## Settings
 
 | Setting | What it does |
 |---|---|
 | Difficulty | How much of each line you have to get right, and how far off your timing can be |
-| No Fail | Failing a line only costs you points |
+| Never Die | Singing wrong only costs you points |
+| Strikes | How many wrong lines it takes to kill you, from 1 to 25. The default is 3 |
 | Microphone Name | Which microphone to use. Empty means the Windows default |
 | Audio Delay | Makes up for the delay of your headphones and microphone |
+| Look Up Lyrics Online | Corrects the lyrics with LRCLIB. Without it, you get more leeway when singing |
 | Scan with Graphics Card | Makes scanning much faster. Turn it off if the game crashes during a scan |
 | Lyrics Size, Show Score | How the lyrics and your score are shown |
 
@@ -55,6 +64,7 @@ The code was written by AI (Claude by Anthropic), based on the ideas and feedbac
 
 - [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and the Whisper model by OpenAI, both under the MIT License. The full license text is in [about.md](about.md).
 - [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers) by Khronos, under the Apache License 2.0.
+- [LRCLIB](https://lrclib.net) for the online lyrics.
 
 ## Contact
 

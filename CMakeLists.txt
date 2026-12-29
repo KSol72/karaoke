@@ -3,10 +3,11 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(Karaoke VERSION 1.3.0)
+project(Karaoke VERSION 1.4.2)
 
 set(CORE_SOURCES
     src/core/Judge.cpp
+    src/core/LyricMatch.cpp
     src/core/LyricScanner.cpp
     src/core/MicCapture.cpp
     src/core/Session.cpp
@@ -18,6 +19,7 @@ add_library(${PROJECT_NAME} SHARED
     src/Charts.cpp
     src/Download.cpp
     src/LyricHud.cpp
+    src/Online.cpp
     src/ScanPopup.cpp
     src/SongScan.cpp
     src/main.cpp
@@ -25,9 +27,9 @@ add_library(${PROJECT_NAME} SHARED
 
 # These do not use Geode, and need Windows headers in a certain order.
 set_source_files_properties(${CORE_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-# Visual C++ 2022 crashes when it optimizes this one.
+# Visual C++ 2022 crashes when it optimizes these.
 if (MSVC)
-    set_source_files_properties(src/Download.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "/Od;/Ob0")
+    set_source_files_properties(src/Download.cpp src/Online.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "/Od;/Ob0")
 endif()
 
 # Without this, std::mutex crashes on computers with an older Visual C++ runtime.

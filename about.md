@@ -1,6 +1,6 @@
 # Karaoke
 
-Sing the lyrics while you play. They show up at the top of the screen, and if you get a line wrong, **you die**.
+Sing the lyrics while you play. They show up at the top of the screen, and if you get too many lines wrong, **you die**.
 
 ## Making karaoke for a level
 
@@ -13,7 +13,13 @@ Press the **microphone** on the page of a level:
 
 The first time, the mod asks to download a speech model (547 MB). Scanning happens on your own computer. It takes a few seconds with a good graphics card, and about as long as the song without one. The first scan is slower. A song only has to be scanned once, and then works for every level that uses it.
 
-Scanned lyrics are not perfect. Turn on **No Fail** in the settings to try a song first.
+The mod also looks for the song on [LRCLIB](https://lrclib.net), a free lyrics database, and compares those lyrics with what it heard. If they fit, they are used to correct mistakes. Only the name and artist of the song are sent there, and you can turn this off in the settings.
+
+If the lyrics are not online, there can be mistakes in them. Then the game is **less strict**: missing a couple of words is fine as long as you sing along.
+
+## Dying
+
+You have **3 strikes** in every attempt. The third wrong line kills you. In the settings you can change how many you get, or turn on **Never Die**.
 
 ## Singing
 
