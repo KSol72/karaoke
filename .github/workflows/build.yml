@@ -27,6 +27,12 @@ jobs:
     name: ${{ matrix.config.name }}
     runs-on: ${{ matrix.config.os }}
 
+    # The speech engine first builds a small program that prepares its graphics card part. CMake chooses
+    # the compiler for that one on its own and would take MinGW, whose program doesn't start on GitHub.
+    env:
+      CC: clang
+      CXX: clang++
+
     steps:
       - uses: actions/checkout@v7
 
