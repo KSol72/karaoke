@@ -27,9 +27,14 @@ namespace karaoke::scan {
     Status status();
     bool busy();
 
-    // Asks nothing. Only call this when the player agreed to the download.
+    // Asks nothing. Only call this when the player agreed to the download, and was
+    // asked whether songs may be looked up online.
     void start(GJGameLevel* level);
     void cancel();
+
+    // The graphics card is left alone when the game keeps crashing during scans.
+    // This says that it did not crash. Closing the game in the middle looks the same.
+    void forgetCrashes();
 
     // Scanning takes most of the processor, so it waits during levels.
     void setPaused(bool paused);

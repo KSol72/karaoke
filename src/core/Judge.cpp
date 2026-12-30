@@ -6,8 +6,8 @@
 namespace karaoke {
     namespace {
         // Short words like "a" are easy to swallow when singing, so they count less.
-        double weightOf(Word const& word) {
-            return word.sound.size() >= 4 ? 1.0 : word.sound.size() >= 2 ? 0.6 : 0.3;
+        double weightOf(std::string const& normalized) {
+            return normalized.size() >= 4 ? 1.0 : normalized.size() >= 2 ? 0.6 : 0.3;
         }
 
         double pointsFor(double error) {
@@ -23,7 +23,9 @@ namespace karaoke {
     void Chart::prepare() {
         for (auto& line : lines) {
             for (auto& word : line.words) {
-                word.sound = soundKey(normalizeWord(word.text));
+                auto const normalized = normalizeWord(word.text);
+                word.sound = soundKey(normalized);
+                word.weight = weightOf(normalized);
                 word.end = std::max(word.end, word.start);
             }
             // Punctuation on its own cannot be sung.
@@ -105,7 +107,7 @@ namespace karaoke {
     double Judge::hitRatio(size_t l) const {
         double hit = 0, total = 0;
         for (size_t w = 0; w < m_words[l].size(); w++) {
-            double weight = weightOf(m_chart.lines[l].words[w]);
+            double weight = m_chart.lines[l].words[w].weight;
             total += weight;
             if (m_words[l][w].state == WordState::Hit) hit += weight;
         }
@@ -119,7 +121,7 @@ namespace karaoke {
         size_t right = 0;
         for (size_t w = 0; w < m_words[l].size(); w++) {
             auto& tracked = m_words[l][w];
-            double weight = weightOf(m_chart.lines[l].words[w]);
+            double weight = m_chart.lines[l].words[w].weight;
             possible += weight;
             if (tracked.state == WordState::Hit) {
                 right++;

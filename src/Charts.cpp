@@ -2,8 +2,9 @@
 
 #include <Geode/Geode.hpp>
 
+#include <asp/fs/fs.hpp>
+
 #include <algorithm>
-#include <filesystem>
 #include <set>
 
 using namespace geode::prelude;
@@ -34,9 +35,7 @@ namespace karaoke {
         // Some mods replace songs. The lyrics are only for the file they are from.
         int64_t songSize(int songID) {
             std::string path = MusicDownloadManager::sharedState()->pathForSong(songID);
-            std::error_code error;
-            auto size = std::filesystem::file_size(std::filesystem::path(reinterpret_cast<char8_t const*>(path.c_str())), error);
-            return error ? 0 : (int64_t)size;
+            return (int64_t)asp::fs::fileSize(path).unwrapOr(0);
         }
 
         std::optional<matjson::Value> readScan(int songID) {
@@ -133,7 +132,11 @@ namespace karaoke {
         return chart;
     }
 
-    bool isEnabled(GJGameLevel* level) {
+    bool mayListen() { return Mod::get()->getSettingValue<bool>("use-microphone"); }
+
+    bool isEnabled(GJGameLevel* level) { return mayListen() && isTurnedOn(level); }
+
+    bool isTurnedOn(GJGameLevel* level) {
         int id = 0;
         bool own = findFile(level, &id).has_value();
         if (!own) id = levelKey(level);

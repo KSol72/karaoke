@@ -5,13 +5,19 @@
 	},
 	"id": "ksol72.karaoke",
 	"name": "Karaoke",
-	"version": "1.4.2",
+	"version": "1.5.0",
 	"developer": "KSol72",
 	"description": "Sing the lyrics while you play. Get them wrong and you die. Works with any song that has English lyrics.",
 	"links": {
 		"source": "https://github.com/KSol72/karaoke"
 	},
-	"tags": ["music", "gameplay", "offline"],
+	"tags": ["music", "gameplay", "online"],
+	"dependencies": {
+		"geode.node-ids": {
+			"version": ">=1.25.1",
+			"required": true
+		}
+	},
 	"resources": {
 		"sprites": ["resources/*.png"],
 		"files": ["charts/*.json"]
@@ -55,11 +61,19 @@
 			"type": "title",
 			"name": "Microphone"
 		},
+		"use-microphone": {
+			"name": "Use Microphone",
+			"description": "Karaoke needs this to hear if you sing the right words. The microphone is only on <cy>while you play a karaoke level</c>.\n\nWhat you sing is only listened to on your computer. It is <cg>never saved or sent anywhere</c>.",
+			"type": "bool",
+			"default": false
+		},
 		"microphone": {
 			"name": "Microphone Name",
-			"description": "Part of the name of the microphone to use, for example <cy>Yeti</c>. Leave it empty to use the one that is set as default in Windows.\n\nWhat you sing is only listened to on your computer. It is <cg>never saved or sent anywhere</c>, and the microphone is only on during karaoke levels.",
+			"description": "Part of the name of the microphone to use, for example <cy>Yeti</c>. Leave it empty to use the one that is set as default in Windows.",
 			"type": "string",
-			"default": ""
+			"default": "",
+			"enable-if": "use-microphone",
+			"enable-if-description": "Turn on <cy>Use Microphone</c> first."
 		},
 		"delay": {
 			"name": "Audio Delay",
@@ -78,9 +92,9 @@
 		},
 		"online-lyrics": {
 			"name": "Look Up Lyrics Online",
-			"description": "Searches for the song on <cy>LRCLIB</c>, a free lyrics database, and corrects the lyrics with it. Only the <cy>name and artist</c> of the song are sent there.\n\nWithout it, or when the song is not there, you get more leeway when singing.",
+			"description": "When you scan a song, searches for it on <cy>LRCLIB</c> (lrclib.net), a free lyrics database, and corrects the lyrics with it. Only the <cy>name and artist</c> of the song are sent there.\n\nWithout it, or when the song is not there, you get more leeway when singing.",
 			"type": "bool",
-			"default": true
+			"default": false
 		},
 		"graphics-card": {
 			"name": "Scan with Graphics Card",

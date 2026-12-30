@@ -11,9 +11,9 @@ Press the **microphone** on the page of a level:
 - **Green**: karaoke is on.
 - **Gray**: karaoke is off, or the song has no English lyrics.
 
-The first time, the mod asks to download a speech model (547 MB). Scanning happens on your own computer. It takes a few seconds with a good graphics card, and about as long as the song without one. The first scan is slower. A song only has to be scanned once, and then works for every level that uses it.
+Before the first scan, the mod asks to download a speech model (547 MB). Scanning happens on your own computer. It takes a few seconds with a good graphics card, and about as long as the song without one. The first scan is slower. A song only has to be scanned once, and then works for every level that uses it.
 
-The mod also looks for the song on [LRCLIB](https://lrclib.net), a free lyrics database, and compares those lyrics with what it heard. If they fit, they are used to correct mistakes. Only the name and artist of the song are sent there, and you can turn this off in the settings.
+If you allow it, the mod also looks for the song on [LRCLIB](https://lrclib.net), a free lyrics database, and compares those lyrics with what it heard. If they fit, they are used to correct mistakes. Only the name and artist of the song are sent there.
 
 If the lyrics are not online, there can be mistakes in them. Then the game is **less strict**: missing a couple of words is fine as long as you sing along.
 
@@ -24,8 +24,12 @@ You have **3 strikes** in every attempt. The third wrong line kills you. In the 
 ## Singing
 
 - Use **headphones**, so your microphone only hears you.
-- Only **English** can be checked.
-- What you sing is never saved or sent anywhere.
+- Only **English** can be checked, with the speech recognition of Windows.
+
+## Privacy
+
+- The mod **asks first** before it uses your microphone, looks up a song online or downloads the speech model. You can change the first two in the settings.
+- The microphone is only on while you play a karaoke level. What you sing is never saved or sent anywhere.
 
 ## AI Disclaimer
 

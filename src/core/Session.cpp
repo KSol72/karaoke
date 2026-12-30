@@ -20,7 +20,9 @@ namespace karaoke {
         }
     }
 
-    Session::~Session() {
+    Session::~Session() { stop(); }
+
+    void Session::stop() {
         // The microphone thread uses the engine, so it has to go first.
         m_mic.stop();
         m_engine.stop();

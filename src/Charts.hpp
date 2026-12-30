@@ -24,8 +24,13 @@ namespace karaoke {
     // Empty if there are no lyrics, or if they are for a different song.
     std::optional<Chart> loadChart(GJGameLevel* level);
 
+    // Whether the player allowed the mod to use the microphone.
+    bool mayListen();
+
     // Turned on for every level with its own lyrics, until the player turns it
     // off. Scanned songs are only on for levels where the player turned it on.
+    bool isTurnedOn(GJGameLevel* level);
+    // Turned on, and allowed to use the microphone.
     bool isEnabled(GJGameLevel* level);
     void setEnabled(GJGameLevel* level, bool enabled);
 

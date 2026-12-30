@@ -23,6 +23,8 @@ namespace karaoke {
 
         Session(Chart chart, Config config);
         ~Session();
+        // Turns the microphone off and stops listening. Can take a moment.
+        void stop();
         Session(Session const&) = delete;
         Session& operator=(Session const&) = delete;
 

@@ -8,7 +8,6 @@
 
 // Looks for lyrics on LRCLIB (lrclib.net), a free and open lyrics database.
 // Only the name and the artist of the song are sent there.
-// Compiled without optimizations, for the same reason as Download.cpp.
 
 namespace karaoke::online {
     struct Answer {

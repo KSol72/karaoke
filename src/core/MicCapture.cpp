@@ -9,11 +9,12 @@
 
 #include "MicCapture.hpp"
 #include "SpeechEngine.hpp"
+#include "Thread.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <mutex>
-#include <thread>
 
 namespace karaoke {
     namespace {
@@ -56,7 +57,7 @@ namespace karaoke {
         std::string wanted;
         Callback callback;
         HANDLE quit = nullptr;
-        std::thread thread;
+        Thread thread;
         std::atomic<float> level = 0;
         std::atomic<bool> recording = false;
         mutable std::mutex mutex;
@@ -174,13 +175,13 @@ namespace karaoke {
         m_impl->wanted = std::move(device);
         m_impl->callback = std::move(callback);
         m_impl->quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        m_impl->thread = std::thread([impl = m_impl.get()] { impl->run(); });
+        if (!m_impl->thread.start([impl = m_impl.get()] { impl->run(); })) m_impl->setError("The microphone could not be started");
     }
 
     void MicCapture::stop() {
         if (!m_impl) return;
         SetEvent(m_impl->quit);
-        if (m_impl->thread.joinable()) m_impl->thread.join();
+        m_impl->thread.join();
         CloseHandle(m_impl->quit);
         m_impl.reset();
     }

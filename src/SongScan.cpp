@@ -1,5 +1,6 @@
 #include "SongScan.hpp"
 
+#include "Background.hpp"
 #include "Charts.hpp"
 #include "Download.hpp"
 #include "Online.hpp"
@@ -9,11 +10,12 @@
 #include <Geode/Geode.hpp>
 #include <Geode/utils/crypto.hpp>
 
+#include <asp/fs/File.hpp>
+#include <asp/fs/fs.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <filesystem>
-#include <fstream>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -35,16 +37,12 @@ namespace karaoke::scan {
             return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         }
 
-        std::filesystem::path toStd(std::string const& utf8) {
-            return std::filesystem::path(reinterpret_cast<char8_t const*>(utf8.c_str()));
-        }
-
-        // Shared with the scanning thread, which may outlive a cancelled job.
+        // Shared with the work in the background, which may outlive a cancelled job.
         struct Shared {
             std::atomic<bool> cancel = false;
             std::atomic<float> progress = 0;
             std::atomic<Stage> stage = Stage::Idle;
-            // The thread may still set a stage right after it was cancelled.
+            // The background may still set a stage right after it was cancelled.
             Stage now() const { return cancel ? Stage::Idle : stage.load(); }
         };
 
@@ -66,7 +64,7 @@ namespace karaoke::scan {
             double length = 0;  // of the song, in seconds
         };
 
-        // Never destroyed, because the thread can still run when the game closes.
+        // Never destroyed, because the background can still use it when the game closes.
         Job& job() {
             static auto& instance = *new Job();
             return instance;
@@ -91,15 +89,13 @@ namespace karaoke::scan {
         }
 
         int cardCrashes() {
-            int count = 0;
-            std::ifstream(toStd(guardPath())) >> count;
-            return count;
+            return numFromString<int>(file::readString(guardPath()).unwrapOr("0")).unwrapOr(0);
         }
 
         void setCardCrashes(int count) {
-            std::error_code error;
-            if (count > 0) std::ofstream(toStd(guardPath())) << count;
-            else std::filesystem::remove(toStd(guardPath()), error);
+            // Without this file a crash is not noticed, but the scan still works.
+            if (count > 0) (void)file::writeString(guardPath(), fmt::to_string(count));
+            else (void)asp::fs::removeFile(guardPath());
         }
 
         bool mayUseCard() {
@@ -192,7 +188,7 @@ namespace karaoke::scan {
             j.heard.reset();
             using Verdict = ScanResult::Verdict;
             if (j.answer.lyrics.empty() || result.verdict == Verdict::NotEnglish) return finish(std::move(result), false);
-            std::thread([shared = j.shared, result = std::move(result), lyrics = std::move(j.answer.lyrics), length = j.length]() mutable {
+            background::run([shared = j.shared, result = std::move(result), lyrics = std::move(j.answer.lyrics), length = j.length]() mutable {
                 auto match = matchOnline(result, length, lyrics);
                 auto by = match.found ? fmt::format("{} - {}", lyrics[match.which].artist, lyrics[match.which].title) : std::string("none");
                 log::info("Lyrics online: {} candidates, best has {:.0f}% of the words, using {}, {} words corrected, {} lines added", lyrics.size(), match.share * 100, by, match.corrected, match.added);
@@ -205,7 +201,7 @@ namespace karaoke::scan {
                 queueInMainThread([shared, result = std::move(result), use]() mutable {
                     if (shared == job().shared && !shared->cancel) finish(std::move(result), use);
                 });
-            }).detach();
+            });
         }
 
         void scanned(std::shared_ptr<Shared> const& shared, ScanResult result, double length) {
@@ -243,7 +239,7 @@ namespace karaoke::scan {
             j.shared->progress = 0;
             j.shared->stage = Stage::Preparing;
             bool card = mayUseCard();
-            std::thread([shared = j.shared, song = j.songPath, model = modelPath(), system = FMODAudioEngine::get()->m_system, card] {
+            background::run([shared = j.shared, song = j.songPath, model = modelPath(), system = FMODAudioEngine::get()->m_system, card] {
                 double since = now();
                 ScanResult result;
                 LyricScanner scanner;
@@ -266,26 +262,33 @@ namespace karaoke::scan {
                     log::info("Scan took {:.1f}s on {}", now() - since, scanner.card().empty() ? "the processor" : scanner.card());
                 }
                 queueInMainThread([shared, result = std::move(result), length = (double)audio.size() / 16000]() mutable { scanned(shared, std::move(result), length); });
-            }).detach();
+            });
         }
 
         void check() {
             auto& j = job();
             j.shared->progress = 0;
             j.shared->stage = Stage::Checking;
-            std::thread([shared = j.shared, part = partPath(), model = modelPath()] {
+            background::run([shared = j.shared, part = partPath(), model = modelPath()] {
                 auto hash = geode::sha256File(part);
-                bool good = hash.isOk() && hash.unwrap().toString() == kModelHash;
-                std::error_code error;
-                if (good) std::filesystem::rename(toStd(part), toStd(model), error);
-                else std::filesystem::remove(toStd(part), error);
-                queueInMainThread([shared, good, error] {
+                bool const good = hash.isOk() && hash.unwrap().toString() == kModelHash;
+                bool const saved = good && asp::fs::rename(part, model).isOk();
+                if (!good) (void)asp::fs::removeFile(part); // to start again from the beginning
+                queueInMainThread([shared, good, saved] {
                     if (shared != job().shared || shared->cancel) return;
                     if (!good) return fail("The download was damaged. Please try again.");
-                    if (error) return fail("The speech model could not be saved");
+                    if (!saved) return fail("The speech model could not be saved");
                     listen();
                 });
-            }).detach();
+            });
+        }
+
+        bool append(std::string const& path, std::vector<uint8_t> const& data) {
+            asp::fs::OpenOptions options;
+            options.read = false;
+            options.write = options.append = options.create = true;
+            auto file = asp::fs::File::open(path, options);
+            return file.isOk() && file.unwrap().writeAll(data).isOk();
         }
 
         void fetch();
@@ -299,26 +302,21 @@ namespace karaoke::scan {
                 return fail("The download failed. Check your internet and try again.");
             }
             j.failures = 0;
-            std::thread([shared = j.shared, data = std::move(piece.data), part = partPath()] {
-                std::ofstream file(toStd(part), std::ios::binary | std::ios::app);
-                file.write(reinterpret_cast<char const*>(data.data()), (std::streamsize)data.size());
-                file.close();
-                bool good = file.good();
+            background::run([shared = j.shared, data = std::move(piece.data), part = partPath()] {
+                bool const good = append(part, data);
                 queueInMainThread([shared, good] {
                     if (shared != job().shared || shared->cancel) return;
                     if (!good) return fail("The speech model could not be saved. Is your disk full?");
                     fetch();
                 });
-            }).detach();
+            });
         }
 
         void fetch() {
             auto& j = job();
-            std::error_code error;
-            uint64_t have = std::filesystem::file_size(toStd(partPath()), error);
-            if (error) have = 0;
+            uint64_t have = asp::fs::fileSize(partPath()).unwrapOr(0);
             if (have > kModelSize) {
-                std::filesystem::remove(toStd(partPath()), error);
+                if (!asp::fs::removeFile(partPath())) return fail("The speech model could not be saved");
                 have = 0;
             }
             if (have == kModelSize) return check();
@@ -332,10 +330,7 @@ namespace karaoke::scan {
         }
     }
 
-    bool modelReady() {
-        std::error_code error;
-        return std::filesystem::file_size(toStd(modelPath()), error) == kModelSize && !error;
-    }
+    bool modelReady() { return asp::fs::fileSize(modelPath()).unwrapOr(0) == kModelSize; }
 
     int modelMegabytes() { return (int)(kModelSize / 1024 / 1024); }
 
@@ -393,14 +388,11 @@ namespace karaoke::scan {
     }
 
     void setPaused(bool value) { paused() = value; }
-}
 
-// Closing the game during a scan is not a crash.
-$on_game(Exiting) {
-    if (karaoke::scan::busy()) karaoke::scan::setCardCrashes(0);
+    void forgetCrashes() { setCardCrashes(0); }
 }
 
 // Turning it off and on again gives the graphics card another chance.
 $on_mod(Loaded) {
-    listenForSettingChanges<bool>("graphics-card", [](bool) { karaoke::scan::setCardCrashes(0); });
+    listenForSettingChanges<bool>("graphics-card", [](bool) { karaoke::scan::forgetCrashes(); });
 }

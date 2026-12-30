@@ -5,55 +5,15 @@
 #include <sapi.h>
 
 #include "SpeechEngine.hpp"
+#include "Thread.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
-#include <map>
 #include <mutex>
-#include <thread>
 
 namespace karaoke {
-    std::string normalizeWord(std::string_view word) {
-        std::string out;
-        for (size_t i = 0; i < word.size(); i++) {
-            unsigned char c = word[i];
-            // UTF-8 curly apostrophe
-            if (c == 0xE2 && i + 2 < word.size() && (unsigned char)word[i + 1] == 0x80 &&
-                (unsigned char)word[i + 2] == 0x99) {
-                out += '\'';
-                i += 2;
-            }
-            else if (c >= 'A' && c <= 'Z') out += (char)(c + 32);
-            else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '\'') out += (char)c;
-        }
-        while (!out.empty() && out.front() == '\'') out.erase(out.begin());
-        while (!out.empty() && out.back() == '\'') out.pop_back();
-        return out;
-    }
-
-    std::string soundKey(std::string const& word) {
-        static std::map<std::string, std::string> const same = {
-            {"too", "to"}, {"two", "to"}, {"2", "to"}, {"know", "no"}, {"knows", "nose"}, {"write", "right"},
-            {"buy", "by"}, {"bye", "by"}, {"you're", "your"}, {"youre", "your"}, {"they're", "their"},
-            {"theyre", "their"}, {"there", "their"}, {"hear", "here"}, {"eye", "i"}, {"four", "for"},
-            {"4", "for"}, {"won", "one"}, {"1", "one"}, {"eight", "ate"}, {"8", "ate"}, {"see", "sea"},
-            {"c", "sea"}, {"our", "are"}, {"hour", "are"}, {"r", "are"}, {"knew", "new"}, {"bee", "be"},
-            {"b", "be"}, {"inn", "in"}, {"sew", "so"}, {"weigh", "way"}, {"maid", "made"}, {"wood", "would"},
-            {"wear", "where"}, {"we're", "where"}, {"read", "red"}, {"u", "you"}, {"ya", "you"}, {"yah", "yeah"},
-            {"guys", "guise"}, {"it's", "its"}, {"who's", "whose"}, {"passed", "past"}, {"son", "sun"},
-            {"meat", "meet"}, {"weak", "week"}, {"whole", "hole"}, {"cause", "because"}, {"cuz", "because"},
-            {"an", "and"}, {"threw", "through"}, {"male", "mail"}, {"been", "bin"}, {"dont", "don't"},
-            {"cant", "can't"}, {"wont", "won't"}, {"youve", "you've"}, {"ive", "i've"}, {"im", "i'm"},
-        };
-        auto it = same.find(word);
-        if (it != same.end()) return it->second;
-        // singin' -> singing. The apostrophe is already gone at this point.
-        if (word.size() > 4 && word.ends_with("in") && word.find_first_of("aeiou") < word.size() - 2) return word + "g";
-        return word;
-    }
-
     namespace {
         // A stream that waits for more microphone audio instead of ending.
         class LiveStream final : public IStream {
@@ -180,7 +140,7 @@ namespace karaoke {
         std::vector<std::vector<std::string>> lines;
         LiveStream* stream = nullptr;
         HANDLE quit = nullptr;
-        std::thread thread;
+        Thread thread;
         std::atomic<bool> ready = false;
         mutable std::mutex mutex;
         std::vector<std::vector<HeardWord>> heard;
@@ -373,7 +333,7 @@ namespace karaoke {
         m_impl->lines = std::move(lines);
         m_impl->stream = new LiveStream();
         m_impl->quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        m_impl->thread = std::thread([impl = m_impl.get()] { impl->run(); });
+        if (!m_impl->thread.start([impl = m_impl.get()] { impl->run(); })) m_impl->fail("Speech recognition could not start", E_OUTOFMEMORY);
     }
 
     void SpeechEngine::stop() {
@@ -381,7 +341,7 @@ namespace karaoke {
         // Closing first, because the recognizer may be waiting for audio.
         m_impl->stream->close();
         SetEvent(m_impl->quit);
-        if (m_impl->thread.joinable()) m_impl->thread.join();
+        m_impl->thread.join();
         CloseHandle(m_impl->quit);
         m_impl->stream->Release();
         m_impl.reset();

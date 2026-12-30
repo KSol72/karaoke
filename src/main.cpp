@@ -1,3 +1,4 @@
+#include "Background.hpp"
 #include "Charts.hpp"
 #include "LyricHud.hpp"
 #include "ScanPopup.hpp"
@@ -9,19 +10,64 @@
 #include <Geode/modify/LevelInfoLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 
-#include <thread>
-
 using namespace geode::prelude;
 using namespace karaoke;
 
+// The last session that was started, to be able to turn off the microphone from
+// outside of the level. It belongs to the level, so this may be empty.
+static std::weak_ptr<Session> s_lastSession;
+
 // Closing speech recognition can take a moment, so the game does not wait for it.
-static void closeSession(std::unique_ptr<Session>& session) {
-    if (session) std::thread([old = std::move(session)]() mutable { old.reset(); }).detach();
+static void closeSession(std::shared_ptr<Session>& session) {
+    if (session) background::run([old = std::move(session)]() mutable { old.reset(); });
+}
+
+// Threads that still run while the game cleans up can crash it, so everything ends here.
+$on_game(Exiting) {
+    bool const scanning = scan::busy();
+    scan::cancel();
+    if (auto session = s_lastSession.lock()) session->stop();
+    if (background::wait(5)) return;
+    // Only seen when the graphics driver is still preparing for the first scan.
+    log::warn("Something is still running in the background");
+    if (scanning) scan::forgetCrashes();
+}
+
+$on_mod(Loaded) {
+    listenForSettingChanges<bool>("use-microphone", [](bool allowed) {
+        if (auto session = s_lastSession.lock(); session && !allowed) session->stop();
+    });
+}
+
+// Nothing listens to the player before they allowed it here or in the settings.
+static void askForMicrophone(geode::Function<void()> next) {
+    if (mayListen()) return next();
+    createQuickPopup("Karaoke",
+        "Karaoke uses your <cy>microphone</c> to check if you sing the right words.\n\nIt is only on while you play a <cg>karaoke level</c>. What you sing stays on your computer and is never saved.",
+        "Not now", "Allow", 340.f,
+        [next = std::move(next)](FLAlertLayer*, bool yes) mutable {
+            if (!yes) return;
+            Mod::get()->setSettingValue("use-microphone", true);
+            next();
+        });
+}
+
+// Asked once, before the first song is looked up. The setting can change it later.
+static void askAboutLookup(geode::Function<void()> next) {
+    if (Mod::get()->getSavedValue<bool>("asked-online-lyrics")) return next();
+    createQuickPopup("Karaoke",
+        "Should songs be looked up on <cy>LRCLIB</c> (lrclib.net), a free lyrics database? The <cy>name and artist</c> of a song are sent there when you scan it.\n\nWithout this there are more mistakes in the lyrics.",
+        "No", "Yes", 340.f,
+        [next = std::move(next)](FLAlertLayer*, bool yes) mutable {
+            Mod::get()->setSavedValue("asked-online-lyrics", true);
+            Mod::get()->setSettingValue("online-lyrics", yes);
+            next();
+        }, true, true); // Escape is not an answer, so nothing happens then
 }
 
 class $modify(KaraokePlayLayer, PlayLayer) {
     struct Fields {
-        std::unique_ptr<Session> session;
+        std::shared_ptr<Session> session;
         LyricHud* hud = nullptr;    // owned by the UI layer
         int levelID = 0;
         bool neverDie = false;
@@ -53,7 +99,8 @@ class $modify(KaraokePlayLayer, PlayLayer) {
 
         fields->hud = LyricHud::create(*chart, (float)mod->getSettingValue<double>("hud-scale"), mod->getSettingValue<bool>("show-score"));
         if (fields->hud) m_uiLayer->addChild(fields->hud, 50);
-        fields->session = std::make_unique<Session>(std::move(*chart), config);
+        fields->session = std::make_shared<Session>(std::move(*chart), config);
+        s_lastSession = fields->session;
 
         if (!mod->setSavedValue("headphones-tip", true)) {
             Notification::create("Karaoke is on! Use headphones, so your microphone only hears you.", NotificationIcon::Info, NOTIFICATION_LONG_TIME)->show();
@@ -153,35 +200,48 @@ class $modify(KaraokeLevelInfoLayer, LevelInfoLayer) {
         this->refreshKaraoke(0);
     }
 
-    // Asks before downloading anything.
+    // Asks before using the microphone, sending anything and downloading anything.
     void askForScan() {
+        askForMicrophone([self = Ref(this)] {
+            askAboutLookup([self] { self->askForModel(); });
+        });
+    }
+
+    void askForModel() {
         if (scan::modelReady()) return this->startScan();
         createQuickPopup("Karaoke",
-            fmt::format("Scanning a song for lyrics needs a <cy>speech model</c>. It is downloaded once from Hugging Face and takes <cy>{} MB</c>.\n\nAfter that songs are scanned <cg>on your computer</c>. Only their names are looked up online.", scan::modelMegabytes()),
+            fmt::format("Scanning a song for lyrics needs a <cy>speech model</c> (OpenAI's Whisper). It is downloaded once from Hugging Face and takes <cy>{} MB</c>.\n\nSongs are then scanned <cg>on your computer</c>.", scan::modelMegabytes()),
             "Not now", "Download", 340.f,
             [self = Ref(this)](FLAlertLayer*, bool yes) { if (yes) self->startScan(); });
+    }
+
+    // Karaoke is on for this level, but it was never allowed to use the microphone.
+    void askFirstTime(float) {
+        Mod::get()->setSavedValue("asked-microphone", true);
+        askForMicrophone([self = Ref(this)] { self->refreshKaraoke(0); });
     }
 
     bool init(GJGameLevel* level, bool challenge) {
         if (!LevelInfoLayer::init(level, challenge)) return false;
 
+        // This menu comes from Node IDs. It is shared by all mods and makes room for every button.
+        auto menu = this->getChildByID("left-side-menu");
+        if (!menu) {
+            log::error("The menu for the karaoke button is missing");
+            return true;
+        }
+
         // Green is on, gray is off, blue means the song was not scanned yet.
         auto button = CCMenuItemSpriteExtra::create(icon(CircleBaseColor::Gray), this, menu_selector(KaraokeLevelInfoLayer::onKaraoke));
         button->setID("karaoke-toggle"_spr);
         m_fields->button = button;
+        menu->addChild(button);
+        menu->updateLayout();
         this->refreshKaraoke(0);
         this->schedule(schedule_selector(KaraokeLevelInfoLayer::refreshKaraoke), 0.5f);
-
-        if (auto menu = typeinfo_cast<CCMenu*>(this->getChildByID("left-side-menu"))) {
-            menu->addChild(button);
-            menu->updateLayout();
-        }
-        else {
-            menu = CCMenu::create();
-            menu->setID("karaoke-menu"_spr);
-            menu->setPosition({ 30, CCDirector::get()->getWinSize().height / 2 - 60 });
-            menu->addChild(button);
-            this->addChild(menu, 5);
+        // After the transition to this page, which takes half a second.
+        if (m_fields->known && isTurnedOn(level) && !mayListen() && !Mod::get()->getSavedValue<bool>("asked-microphone")) {
+            this->scheduleOnce(schedule_selector(KaraokeLevelInfoLayer::askFirstTime), 0.6f);
         }
         return true;
     }
@@ -205,7 +265,11 @@ class $modify(KaraokeLevelInfoLayer, LevelInfoLayer) {
                 [self = Ref(this)](FLAlertLayer*, bool again) { if (again) self->askForScan(); });
             return;
         }
-        bool on = !isEnabled(m_level);
+        if (isEnabled(m_level)) return this->turnKaraoke(false);
+        askForMicrophone([self = Ref(this)] { self->turnKaraoke(true); });
+    }
+
+    void turnKaraoke(bool on) {
         setEnabled(m_level, on);
         this->refreshKaraoke(0);
         auto text = on ? std::string("Karaoke on") : std::string("Karaoke off");
@@ -217,22 +281,18 @@ class $modify(KaraokeLevelInfoLayer, LevelInfoLayer) {
 class $modify(KaraokeCreatorLayer, CreatorLayer) {
     bool init() {
         if (!CreatorLayer::init()) return false;
+        // From Node IDs as well: an empty menu that is meant for mods.
+        auto menu = this->getChildByID("bottom-left-menu");
+        if (!menu) {
+            log::error("The menu for the karaoke levels button is missing");
+            return true;
+        }
         auto sprite = CircleButtonSprite::createWithSprite("microphone.png"_spr, 0.9f, CircleBaseColor::Green, CircleBaseSize::Medium);
         sprite->setScale(0.8f);
         auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(KaraokeCreatorLayer::onKaraokeLevels));
         button->setID("karaoke-levels"_spr);
-
-        if (auto menu = typeinfo_cast<CCMenu*>(this->getChildByID("bottom-left-menu"))) {
-            menu->addChild(button);
-            menu->updateLayout();
-        }
-        else {
-            menu = CCMenu::create();
-            menu->setID("karaoke-menu"_spr);
-            menu->setPosition({ 28, 80 });
-            menu->addChild(button);
-            this->addChild(menu, 5);
-        }
+        menu->addChild(button);
+        menu->updateLayout();
         return true;
     }
 

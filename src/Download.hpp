@@ -6,8 +6,6 @@
 #include <vector>
 
 // Downloads a piece of a file. One at a time, starting another one cancels it.
-// This is separate because Visual C++ 2022 crashes when it optimizes the code
-// behind it, so this file is compiled without optimizations.
 
 namespace karaoke::download {
     struct Piece {

@@ -3,7 +3,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(Karaoke VERSION 1.4.2)
+project(Karaoke VERSION 1.5.0)
 
 set(CORE_SOURCES
     src/core/Judge.cpp
@@ -11,11 +11,13 @@ set(CORE_SOURCES
     src/core/LyricScanner.cpp
     src/core/MicCapture.cpp
     src/core/Session.cpp
+    src/core/SoundKey.cpp
     src/core/SpeechEngine.cpp
 )
 
 add_library(${PROJECT_NAME} SHARED
     ${CORE_SOURCES}
+    src/Background.cpp
     src/Charts.cpp
     src/Download.cpp
     src/LyricHud.cpp
@@ -27,15 +29,12 @@ add_library(${PROJECT_NAME} SHARED
 
 # These do not use Geode, and need Windows headers in a certain order.
 set_source_files_properties(${CORE_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-# Visual C++ 2022 crashes when it optimizes these.
-if (MSVC)
-    set_source_files_properties(src/Download.cpp src/Online.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "/Od;/Ob0")
-endif()
+# Visual C++ 14.44 crashes when a file has both Geode's precompiled header and a task of Geode's async
+# library (fatal error C1001 in arc/future/Pollable.hpp). The header only makes compiling faster.
+set_source_files_properties(src/Download.cpp src/Online.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
-# Without this, std::mutex crashes on computers with an older Visual C++ runtime.
-target_compile_definitions(${PROJECT_NAME} PRIVATE _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
 
-target_link_libraries(${PROJECT_NAME} ole32 sapi)
+target_link_libraries(${PROJECT_NAME} ole32 sapi normaliz)
 
 if (NOT DEFINED ENV{GEODE_SDK})
     message(FATAL_ERROR "Unable to find Geode SDK! Please define GEODE_SDK environment variable to point to Geode")
@@ -47,8 +46,8 @@ add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
 
 # Finds the lyrics in a song. Built into the mod, so there is nothing to install.
 # To use a copy that is already on this computer, set CPM_whisper.cpp_SOURCE.
-# Building the graphics card part needs the Vulkan SDK, or the parts of it that
-# build.bat points to. Players only need their graphics driver.
+# Building the graphics card part needs the Vulkan SDK (https://vulkan.lunarg.com).
+# Players only need their graphics driver.
 CPMAddPackage(
     NAME whisper.cpp
     GITHUB_REPOSITORY ggml-org/whisper.cpp
@@ -61,8 +60,13 @@ CPMAddPackage(
 )
 target_link_libraries(${PROJECT_NAME} whisper delayimp)
 # Not every computer has this one, and without this the mod would not load there.
-target_link_options(${PROJECT_NAME} PRIVATE /DELAYLOAD:vulkan-1.dll)
-# The engine has a C interface, but errors from the driver still come through it.
-set_source_files_properties(src/core/LyricScanner.cpp PROPERTIES COMPILE_OPTIONS "/EHc-")
+target_link_options(${PROJECT_NAME} PRIVATE "LINKER:/DELAYLOAD:vulkan-1.dll")
+# The engine has a C interface, but its Vulkan part throws exceptions through it when the graphics
+# driver fails. With the usual /EHsc, C functions are expected to never do that, and the whole game
+# closes instead of reaching the code that catches them (scan_test with SCAN_BREAK shows it). /EHs is
+# the same without that promise. Clang only makes it when it is used like Visual C++.
+if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set_source_files_properties(src/core/LyricScanner.cpp PROPERTIES COMPILE_OPTIONS "/EHs")
+endif()
 
 setup_geode_mod(${PROJECT_NAME})

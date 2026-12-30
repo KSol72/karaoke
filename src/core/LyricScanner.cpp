@@ -13,7 +13,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <sstream>
 #include <thread>
 
 namespace karaoke {
@@ -61,6 +60,19 @@ namespace karaoke {
             return best;
         }
 
+        // Calls the engine. Its Vulkan part throws exceptions out of its C functions when the graphics
+        // driver fails (see "throw" in ggml-vulkan.cpp), and there is no way to turn that off. This is
+        // the only place in the mod with exceptions, and they are caught right where they come out.
+        template <class Call>
+        auto guarded(Call const& call, decltype(call()) failed) {
+            try {
+                return call();
+            }
+            catch (...) {
+                return failed;
+            }
+        }
+
         bool isWordStart(char const* token) {
             return token[0] == ' ';
         }
@@ -74,39 +86,24 @@ namespace karaoke {
             return same >= 7;
         }
 
-        // Faster than anyone can sing. Made up words often have no length at all.
+        // Faster than anyone can sing.
         constexpr double kFastestWord = 0.08;
 
-        // The engine learned from videos, and says goodbye when it hears nothing.
-        // Only taken out where nobody sings, because a song can have these too.
-        void dropGoodbyes(std::vector<Heard>& words) {
-            constexpr char const* kPhrases[] = {
-                "we'll be right back", "we'll see you next time", "i'll see you next time", "see you next time",
-                "see you in the next video", "thank you for watching", "thanks for watching", "please subscribe",
-            };
-            for (char const* text : kPhrases) {
-                std::vector<std::string> phrase;
-                std::istringstream stream(text);
-                for (std::string word; stream >> word;) phrase.push_back(soundKey(normalizeWord(word)));
-                for (size_t i = 0; i + phrase.size() <= words.size();) {
-                    size_t const end = i + phrase.size();
-                    bool found = true;
-                    for (size_t k = 0; k < phrase.size() && found; k++) found = words[i + k].sound == phrase[k];
-                    if (found) {
-                        bool const tooFast = words[end - 1].end - words[i + 1].start < kFastestWord * (double)(phrase.size() - 1);
-                        bool alone = true;
-                        for (size_t k = 0; k < words.size() && alone; k++) {
-                            if ((k >= i && k < end) || words[k].certainty < 0.4f) continue;
-                            alone = words[k].start < words[i].start - 8 || words[k].start > words[end - 1].end + 8;
-                        }
-                        if (tooFast || alone) {
-                            words.erase(words.begin() + (long long)i, words.begin() + (long long)end);
-                            continue;
-                        }
-                    }
-                    i++;
-                }
+        // Where nobody sings, the engine makes up whole sentences, often goodbyes like
+        // "see you next time", because it learned from videos. It can't find these in
+        // the song, so all of their words are at almost the same time. The first word
+        // does not count, it can have the whole pause before it.
+        std::vector<Heard> withoutMadeUp(std::vector<Heard> const& words) {
+            std::vector<Heard> out;
+            for (size_t i = 0; i < words.size();) {
+                size_t end = i + 1;
+                while (end < words.size() && !words[end].opens) end++;
+                size_t const count = end - i;
+                bool const tooFast = count >= 3 && words[end - 1].end - words[i + 1].start < kFastestWord * (double)(count - 1);
+                if (!tooFast) out.insert(out.end(), words.begin() + (long long)i, words.begin() + (long long)end);
+                i = end;
             }
+            return out;
         }
     }
 
@@ -184,16 +181,13 @@ namespace karaoke {
         params.gpu_device = allowCard ? findCard(m_card) : -1;
         if (params.gpu_device >= 0) {
             params.use_gpu = true;
-            try {
-                m_context = whisper_init_from_file_with_params(path.c_str(), params);
-            }
-            catch (std::exception const&) {}
+            m_context = guarded([&] { return whisper_init_from_file_with_params(path.c_str(), params); }, nullptr);
             if (m_context) return true;
             m_card.clear();
         }
         params.use_gpu = false;
         params.gpu_device = 0;
-        m_context = whisper_init_from_file_with_params(path.c_str(), params);
+        m_context = guarded([&] { return whisper_init_from_file_with_params(path.c_str(), params); }, nullptr);
         if (!m_context) error = "The speech model could not be loaded";
         return m_context != nullptr;
     }
@@ -228,7 +222,7 @@ namespace karaoke {
         params.abort_callback = [](void* data) {
             return data && static_cast<std::atomic<bool> const*>(data)->load();
         };
-        if (whisper_full(m_context, params, audio.data() + first, (int)(last - first)) != 0) {
+        if (guarded([&] { return whisper_full(m_context, params, audio.data() + first, (int)(last - first)); }, -1) != 0) {
             ok = false;
             return out;
         }
@@ -320,9 +314,13 @@ namespace karaoke {
     float LyricScanner::englishness(std::vector<float> const& audio, double from, int threads) {
         auto first = std::min(audio.size(), (size_t)(std::max(0.0, from) * kRate));
         auto count = std::min(audio.size() - first, (size_t)(30 * kRate));
-        if (count < kRate || whisper_pcm_to_mel(m_context, audio.data() + first, (int)count, threads) != 0) return 1;
+        if (count < kRate) return 1;
         std::vector<float> chances((size_t)whisper_lang_max_id() + 1);
-        if (whisper_lang_auto_detect(m_context, 0, threads, chances.data()) < 0) return 1;
+        int const language = guarded([&] {
+            if (whisper_pcm_to_mel(m_context, audio.data() + first, (int)count, threads) != 0) return -1;
+            return whisper_lang_auto_detect(m_context, 0, threads, chances.data());
+        }, -1);
+        if (language < 0) return 1;
         return chances[(size_t)whisper_lang_id("en")];
     }
 
@@ -449,14 +447,7 @@ namespace karaoke {
     }
 
     ScanResult LyricScanner::scan(std::vector<float> const& audio, Options const& options) {
-        ScanResult result;
-        try {
-            result = scanOnce(audio, options);
-        }
-        catch (std::exception const& e) {
-            result = {};
-            result.error = e.what();
-        }
+        auto result = scanOnce(audio, options);
         // Graphics drivers can fail at any time. The processor always works.
         if (result.verdict != ScanResult::Verdict::Failed || m_card.empty()) return result;
         if (!load(std::string(m_path), result.error, false)) return result;
@@ -484,8 +475,7 @@ namespace karaoke {
             for (size_t i = 0; i < all.size(); i++) {
                 if (!looksRepeated(all, i)) out.push_back(all[i]);
             }
-            dropGoodbyes(out);
-            return out;
+            return withoutMadeUp(out);
         };
         auto words = clean(first), again = clean(second);
         // Where they heard different words, the more certain one is right.

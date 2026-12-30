@@ -1,12 +1,17 @@
 #include "LyricMatch.hpp"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <sstream>
+#include <string_view>
 
 namespace karaoke {
     namespace {
@@ -28,35 +33,48 @@ namespace karaoke {
             size_t lines = 0;
         };
 
-        // The fonts of the game only have simple letters.
-        std::string simple(std::string const& text) {
-            static constexpr std::array<std::pair<char const*, char const*>, 40> letters = { {
-                { "\xE2\x80\x98", "'" }, { "\xE2\x80\x99", "'" }, { "\xE2\x80\x9C", "\"" }, { "\xE2\x80\x9D", "\"" }, { "\xE2\x80\xA6", "..." },
-                { "\xE2\x80\x93", " " }, { "\xE2\x80\x94", " " }, { "\xC2\xA0", " " }, { "\xE2\x80\x85", " " }, { "\xE2\x81\x9F", " " },
-                { "\xC3\xA0", "a" }, { "\xC3\xA1", "a" }, { "\xC3\xA2", "a" }, { "\xC3\xA3", "a" }, { "\xC3\xA4", "a" }, { "\xC3\xA5", "a" }, { "\xC3\xA7", "c" },
-                { "\xC3\xA8", "e" }, { "\xC3\xA9", "e" }, { "\xC3\xAA", "e" }, { "\xC3\xAB", "e" }, { "\xC3\xAC", "i" }, { "\xC3\xAD", "i" }, { "\xC3\xAE", "i" }, { "\xC3\xAF", "i" },
-                { "\xC3\xB1", "n" }, { "\xC3\xB2", "o" }, { "\xC3\xB3", "o" }, { "\xC3\xB4", "o" }, { "\xC3\xB5", "o" }, { "\xC3\xB6", "o" }, { "\xC3\xB8", "o" },
-                { "\xC3\xB9", "u" }, { "\xC3\xBA", "u" }, { "\xC3\xBB", "u" }, { "\xC3\xBC", "u" }, { "\xC3\x89", "E" }, { "\xC3\x96", "O" }, { "\xC3\x9C", "U" }, { "\xC3\x84", "A" },
-            } };
-            std::string out;
-            for (size_t i = 0; i < text.size();) {
-                if ((unsigned char)text[i] < 128) {
-                    out += text[i++];
-                    continue;
-                }
-                bool known = false;
-                for (auto& [from, to] : letters) {
-                    size_t const size = strlen(from);
-                    if (text.compare(i, size, from) != 0) continue;
-                    out += to;
-                    i += size;
-                    known = true;
-                    break;
-                }
-                if (known) continue;
-                i++;
-                while (i < text.size() && ((unsigned char)text[i] & 0xC0) == 0x80) i++;
+        // UTF-8 to plain letters, because the fonts of the game have no others. Unicode
+        // knows which letters are another one with something added (compatibility
+        // decomposition), so Windows splits those up, and the additions are left out.
+        // This is only for the ones that Unicode sees as letters of their own.
+        std::string_view plain(wchar_t c) {
+            switch (c) {
+                case L'\u2018': case L'\u2019': case L'\u2032': return "'";
+                case L'\u201C': case L'\u201D': return "\"";
+                case L'\u2010': case L'\u2011': return "-";
+                case L'\u2013': case L'\u2014': return " "; // between words, so not a hyphen
+                case L'\u00E6': return "ae";
+                case L'\u00C6': return "AE";
+                case L'\u0153': return "oe";
+                case L'\u0152': return "OE";
+                case L'\u00F8': return "o";
+                case L'\u00D8': return "O";
+                case L'\u00DF': return "ss";
+                default: return "";
             }
+        }
+
+        std::string simple(std::string const& text) {
+            std::wstring wide(text.size(), L'\0'); // never needs more than one for each byte
+            wide.resize((size_t)std::max(0, MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), wide.data(), (int)wide.size())));
+            if (wide.empty()) return {};
+            // The first call only gives an upper limit for the size.
+            std::wstring split((size_t)std::max(0, NormalizeString(NormalizationKD, wide.data(), (int)wide.size(), nullptr, 0)), L'\0');
+            int const size = NormalizeString(NormalizationKD, wide.data(), (int)wide.size(), split.data(), (int)split.size());
+            if (size > 0) split.resize((size_t)size);
+            else split = std::move(wide); // text that is not valid can't be split up
+            std::string out;
+            for (wchar_t c : split) {
+                if (c < 128) out += (char)c;
+                else out += plain(c);
+            }
+            return out;
+        }
+
+        // Only the letters and digits, in lower case.
+        std::string bare(std::string const& word) {
+            std::string out;
+            for (char c : word) if (std::isalnum((unsigned char)c)) out += (char)std::tolower((unsigned char)c);
             return out;
         }
 
@@ -124,24 +142,6 @@ namespace karaoke {
             return out;
         }
 
-        // Different spelling, or almost the same sound: "gonna" and "gunna".
-        bool similar(std::string const& a, std::string const& b) {
-            size_t const n = a.size(), m = b.size();
-            if (std::max(n, m) < 4 || std::max(n, m) - std::min(n, m) > 2) return false;
-            std::vector<size_t> row(m + 1);
-            for (size_t j = 0; j <= m; j++) row[j] = j;
-            for (size_t i = 1; i <= n; i++) {
-                size_t corner = row[0];
-                row[0] = i;
-                for (size_t j = 1; j <= m; j++) {
-                    size_t const above = row[j];
-                    row[j] = std::min({ row[j] + 1, row[j - 1] + 1, corner + (a[i - 1] != b[j - 1]) });
-                    corner = above;
-                }
-            }
-            return row[m] * 3 <= std::max(n, m);
-        }
-
         enum class Fit : char { Same, Similar, Different, Unheard };
 
         struct Step {
@@ -190,7 +190,7 @@ namespace karaoke {
                 return (float)std::clamp(off - 0.7, 0.0, 3.0);
             };
             auto fitOf = [&](size_t i, size_t p) {
-                return heard[i].sound == words[p].sound ? Fit::Same : similar(heard[i].sound, words[p].sound) ? Fit::Similar : Fit::Different;
+                return heard[i].sound == words[p].sound ? Fit::Same : soundsSimilar(heard[i].sound, words[p].sound) ? Fit::Similar : Fit::Different;
             };
             for (size_t i = 1; i <= n; i++) {
                 bestAt[i - 1] = (size_t)(std::max_element(before.begin(), before.end()) - before.begin());
@@ -564,13 +564,17 @@ namespace karaoke {
     std::vector<std::pair<std::string, std::string>> searchesFor(std::string const& name, std::string const& by) {
         auto title = simple(name), artist = trimmed(simple(by));
         // What is in brackets can be important: "Song (Someone Remix)".
-        std::string plain, extra;
+        std::string outside, extra;
         int depth = 0;
         for (char c : title) {
             if (strchr("([{", c)) depth++, extra += ' ';
             else if (strchr(")]}", c)) depth = std::max(0, depth - 1), extra += ' ';
-            else (depth ? extra : plain) += c;
+            else (depth ? extra : outside) += c;
         }
+        // Words that say what kind of upload it is, and are not in the names on LRCLIB.
+        // There is no rule that could find these, but nothing depends on having all of
+        // them: they only change one of up to three searches, and what is found is only
+        // used if it has the words that were heard in the song.
         auto withoutNoise = [](std::string const& text) {
             static constexpr char const* noise[] = {
                 "cover", "remake", "remix", "mix", "edit", "vip", "official", "audio", "video", "music", "lyric", "lyrics", "original", "extended",
@@ -579,17 +583,19 @@ namespace karaoke {
             std::istringstream stream(text);
             std::string out;
             for (std::string word; stream >> word;) {
-                std::string low;
-                for (char c : word) if (std::isalnum((unsigned char)c)) low += (char)std::tolower((unsigned char)c);
+                auto const low = bare(word);
                 if (low.empty() || std::any_of(std::begin(noise), std::end(noise), [&](char const* n) { return low == n; })) continue;
                 out += (out.empty() ? "" : " ") + word;
             }
             return out;
         };
         // "Song feat. Someone"
-        auto cut = plain;
-        for (char const* mark : { " feat", " ft.", " ft ", " Feat", " Ft.", " Ft ", " FEAT", " FT." }) {
-            if (size_t at = cut.find(mark); at != std::string::npos && at > 0) cut.resize(at);
+        std::string cut;
+        std::istringstream words(outside);
+        for (std::string word; words >> word;) {
+            auto const low = bare(word);
+            if (!cut.empty() && (low == "feat" || low == "ft" || low == "featuring")) break;
+            cut += (cut.empty() ? "" : " ") + word;
         }
         cut = trimmed(cut);
         std::vector<std::pair<std::string, std::string>> out;

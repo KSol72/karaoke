@@ -18,6 +18,7 @@ namespace karaoke {
         // this for words after a pause, singers should not pay for that.
         double early = 0;
         double late = 0;
+        double weight = 1;  // how much it counts in its line, set by Chart::prepare
     };
 
     struct Line {
@@ -34,7 +35,7 @@ namespace karaoke {
         std::string title;
         std::vector<Line> lines;    // never contains empty lines
 
-        // Fills in `sound`, sorts the lines and drops the unusable ones.
+        // Fills in `sound` and `weight`, sorts the lines and drops the unusable ones.
         void prepare();
         // For SpeechEngine::start
         std::vector<std::vector<std::string>> vocabulary() const;

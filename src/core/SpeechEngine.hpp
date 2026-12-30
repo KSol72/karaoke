@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SoundKey.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -48,9 +50,4 @@ namespace karaoke {
         struct Impl;
         std::unique_ptr<Impl> m_impl;
     };
-
-    // "Don't!" -> "don't"
-    std::string normalizeWord(std::string_view word);
-    // The same for words that sound alike: "too" and "two" -> "to"
-    std::string soundKey(std::string const& normalized);
 }

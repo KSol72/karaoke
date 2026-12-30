@@ -1,3 +1,14 @@
+# v1.5.0
+
+- The mod now asks before it uses your microphone and before it looks up songs online. If you used it before, you are asked once too
+- New setting: Use Microphone
+- Singing is now compared by a general rule for how English words sound, instead of a list of words. It knows many more words that sound the same
+- Sentences that the scan makes up in quiet parts of a song are now found by how impossibly fast they are, instead of by a list
+- Song titles with letters like ø or ß are now looked up correctly
+- The buttons now always share a menu with the buttons of other mods, so they can't overlap. This needs the mod Node IDs, which most players already have
+- Closing the game during a scan or a karaoke level now stops everything cleanly first
+- If the graphics card fails during a scan, the scan now always goes on without it instead of sometimes closing the game
+
 # v1.4.2
 
 - Repeated lines are no longer mixed up, which could hide the lyrics while the song was still singing
